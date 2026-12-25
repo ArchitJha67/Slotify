@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -34,11 +35,12 @@ async def verify_password(password: SecretStr, stored_hash: str | None) -> bool:
 
     return await asyncio.to_thread(hasher.verify, plain_password, stored_hash)
 
-def create_access_token(user_id: UUID)-> str:   # why sync here and not async JWT generation using HS256 is a lightweight, synchronous operation. It doesn't involve database queries or network requests.
-    expires_at = datetime.now(UTC)+timedelta(
-        minutes=settings.access_token_expire_minutes
-    )
-
+def create_access_token(
+    user_id: UUID,
+    *,
+    expires_at: datetime
+)-> str:   # why sync here and not async JWT generation using HS256 is a lightweight, synchronous operation. It doesn't involve database queries or network requests.
+    
     payload = {
         "sub": str(user_id),
         "exp": expires_at
@@ -68,3 +70,23 @@ def decode_access_token(token: str) -> UUID | None:
         return None
 
 
+# Generate Refresh Token
+def generate_refresh_token() -> str:
+    return secrets.token_urlsafe(32)
+
+# Hash Refresh Token
+def hash_refresh_token(token: str)->str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+# Calculate expire time of refresh tokens
+def refresh_token_expires_at(created_at: datetime, now: datetime) -> datetime:
+
+    sliding_expiry = now + timedelta(
+        days=settings.refresh_token_expire_days
+    )
+
+    absolute_expiry = created_at + timedelta(
+        days=settings.session_max_age_days
+    )
+
+    return min(sliding_expiry, absolute_expiry)
