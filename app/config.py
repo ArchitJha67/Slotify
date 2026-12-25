@@ -1,4 +1,4 @@
-from pydantic import PostgresDsn
+from pydantic import Field, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     )
 
     database_url: PostgresDsn  # verifies the database url whether it is valid or not
+    secret_key: SecretStr = Field(min_length=32)
+    algorithm: str = "HS256"
+    access_token_expire_minutes: int = 15
+    app_origin: str = "http://127.0.0.1:8000"
 
 
 settings = Settings()
