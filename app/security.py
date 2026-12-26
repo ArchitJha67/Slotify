@@ -1,7 +1,7 @@
 import asyncio
 import hashlib
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 import jwt
@@ -71,11 +71,11 @@ def decode_access_token(token: str) -> UUID | None:
 
 
 # Generate Refresh Token
-def generate_refresh_token() -> str:
+def generate_token() -> str:
     return secrets.token_urlsafe(32)
 
 # Hash Refresh Token
-def hash_refresh_token(token: str)->str:
+def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 # Calculate expire time of refresh tokens

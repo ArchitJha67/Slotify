@@ -16,3 +16,18 @@ class UserResponse(BaseModel):
 class UserLogin(BaseModel):
     email: EmailStr
     password: SecretStr
+
+
+class EmailVerification(BaseModel):
+    token: SecretStr
+
+class EmailRequest(BaseModel):
+    email: EmailStr
+
+class ResetPassword(BaseModel):
+    token: SecretStr
+    new_password: SecretStr = Field(min_length=15)
+
+class ChangePassword(BaseModel):
+    current_password: SecretStr
+    new_password: SecretStr = Field(min_length=8)

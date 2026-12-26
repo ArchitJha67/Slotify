@@ -13,5 +13,16 @@ class Settings(BaseSettings):
     session_max_age_days: int = Field(default=30, gt=0)
     app_origin: str = "http://127.0.0.1:8000"
 
+    smtp_host: str
+    smtp_port: int
+    smtp_username: str
+    smtp_password: SecretStr
+    email_from: str
+
+    email_verification_expire_hours: int = 24
+    password_reset_expire_minutes: int = 15
+
+    email_cooldown_seconds: int = 60
+
 
 settings = Settings()
