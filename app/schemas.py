@@ -26,7 +26,7 @@ class EmailRequest(BaseModel):
 
 class ResetPassword(BaseModel):
     token: SecretStr
-    new_password: SecretStr = Field(min_length=15)
+    new_password: SecretStr = Field(min_length=8)
 
 class ChangePassword(BaseModel):
     current_password: SecretStr

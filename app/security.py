@@ -38,11 +38,13 @@ async def verify_password(password: SecretStr, stored_hash: str | None) -> bool:
 def create_access_token(
     user_id: UUID,
     *,
+    session_id: UUID,
     expires_at: datetime
 )-> str:   # why sync here and not async JWT generation using HS256 is a lightweight, synchronous operation. It doesn't involve database queries or network requests.
     
     payload = {
         "sub": str(user_id),
+        "sid": str(session_id),
         "exp": expires_at
     }
 
@@ -61,12 +63,18 @@ def decode_access_token(token: str) -> UUID | None:
             token,
             settings.secret_key.get_secret_value(),
             algorithms=[settings.algorithm],
-            options={"require": ["sub", "exp"]}
+            options={"require": ["sub", "sid", "exp"]}
         )
 
-        return UUID(payload["sub"])
+        if not isinstance(payload["sub"],str) or not isinstance(payload["sid"], str):
+            return None
 
-    except (jwt.InvalidTokenError, ValueError):
+        user_id = UUID(payload["sub"])
+        session_id = UUID(payload["sid"])
+
+        return user_id, session_id
+
+    except (jwt.InvalidTokenError, ValueError, TypeError, OverflowError):
         return None
 
 

@@ -15,13 +15,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth_utils import (
+    clear_auth_cookies,
     email_verification_expires_at,
-    get_current_user,
     password_reset_expires_at,
     set_auth_cookies,
 )
 from app.config import settings
 from app.database import get_db
+from app.dependencies import get_current_user, verify_origin
 from app.email import send_password_reset_email, send_verification_email
 from app.models import AccountToken, User, UserSession
 from app.schemas import (
@@ -146,7 +147,7 @@ async def verify_email(
     return {"message": "Email verified successfully"}
 
 
-##   Resened Verification email
+##   Resend Verification email
 @router.post("/resend-verification")
 async def resend_verification(
     data: EmailRequest,
@@ -220,19 +221,13 @@ async def resend_verification(
 
 
 ##   Login Endpoint
-@router.post("/login")
+@router.post("/login", dependencies=[Depends(verify_origin)])
 async def login(
     data: UserLogin,
-    request: Request,
     response: Response,
     db: Annotated[AsyncSession,Depends(get_db)]
 ):
-    if request.headers.get("origin") != settings.app_origin:
-        raise HTTPException(
-            status_code = status.HTTP_403_FORBIDDEN,
-            detail = "Untrusted origin"
-        )
-
+    
     async with db.begin():
         statement=select(User).where(
             User.email==data.email.lower()
@@ -279,6 +274,7 @@ async def login(
     set_auth_cookies(
         response,
         user_id=user.id,
+        session_id=session.id,
         refresh_token=refresh_token,
         now=now,
         expires_at=expires_at
@@ -288,17 +284,12 @@ async def login(
 
 
 ##  Refresh Token
-@router.post("/refresh")
+@router.post("/refresh", dependencies=[Depends(verify_origin)])
 async def refresh(
     request: Request,
     response: Response,
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
-    if request.headers.get("origin") != settings.app_origin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Untrusted origin"
-        )
 
     unauthorized = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -349,6 +340,7 @@ async def refresh(
     set_auth_cookies(
         response,
         user_id=session.user_id,
+        session_id=session.id,
         refresh_token=new_token,
         now=now,
         expires_at=expires_at
@@ -528,20 +520,13 @@ async def reset_password(
 
 
 ##   Change Password
-@router.patch("/change-password")
-@router.post("/change-password")
+@router.post("/change-password", dependencies=[Depends(verify_origin)])
 async def change_password(
     data: ChangePassword,
-    request: Request,
     response: Response,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    if request.headers.get("origin") != settings.app_origin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Untrusted origin",
-        )
 
     # Verify current password
     valid = await verify_password(
@@ -609,37 +594,20 @@ async def change_password(
     await db.commit()
 
     # Remove authentication cookies
-    secure = settings.app_origin != "http://127.0.0.1:8000"
+    clear_auth_cookies(response)
 
-    response.delete_cookie(
-        "access_token",
-        path="/",
-        httponly=True,
-        secure=secure,
-    )
-    response.delete_cookie(
-        "refresh_token",
-        path="/auth",
-        httponly=True,
-        secure=secure,
-    )
     return {"message": "Password changed successfully. Please log in again"}
 
 
 ##   Logout Endpoint
-@router.post("/logout")
+@router.post("/logout", dependencies=[Depends(verify_origin)])
 async def logout(
     request: Request, 
     response: Response,
     db: Annotated[AsyncSession,Depends(get_db)]
 ):
-    if request.headers.get("origin") != settings.app_origin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Untrusted origin"
-        )
 
-    token = request.cookie.get("refresh_token")
+    token = request.cookies.get("refresh_token")
 
     if token:
         async with db.begin():
@@ -654,20 +622,7 @@ async def logout(
             )
             await db.execute(statement)
 
-    secure = settings.app_origin != "http://127.0.0.1:8000"
-
-    response.delete_cookie(
-        key="access_token",
-        path="/",
-        httponly=True,
-        secure=secure
-    )
-
-    response.delete_cookie(
-        key="refresh_token",
-        path="/auth",
-        httponly=True,
-        secure=secure
-    )
+    # Remove authentication cookies
+    clear_auth_cookies(response)
 
     return {"message": "Logout successful"}

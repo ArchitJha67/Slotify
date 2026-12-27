@@ -1,14 +1,12 @@
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, Request, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import Response
 
 from app.config import settings
-from app.database import get_db
-from app.models import User
-from app.security import create_access_token, decode_access_token
+from app.security import create_access_token
+
+SECURE_COOKIE = settings.app_origin != "http://127.0.0.1:8000"
 
 
 def email_verification_expires_at() -> datetime:
@@ -25,7 +23,7 @@ def set_auth_cookies(
     response: Response,
     *,
     user_id: UUID,
-    access_token: str,
+    session_id: UUID,
     refresh_token: str,
     now: datetime,
     expires_at: datetime,
@@ -38,17 +36,16 @@ def set_auth_cookies(
 
     access_token = create_access_token(
         user_id,
+        session_id=session_id,
         expires_at=access_expiry
     )
-
-    secure = settings.app_origin != "http://127.0.0.1:8000"
 
     response.set_cookie(
         key="access_token",                                            # cookie name
         value=access_token,                                            # Generated JWT
         max_age=int((access_expiry - now).total_seconds()),               # cookie lifetime in seconds
         httponly=True,                                                 # prevents JS from reading cookie
-        secure=secure,                                  # requires HTTPS outside our designated local development origin
+        secure=SECURE_COOKIE,                                  # requires HTTPS outside our designated local development origin
         samesite="lax",                                              # restricts when cookie accompanies cross site request
         path="/"                                                    # makes the cookie available across application routes
     )
@@ -58,7 +55,7 @@ def set_auth_cookies(
         value=refresh_token,
         max_age=int((expires_at - now).total_seconds()),
         httponly=True,
-        secure=secure,
+        secure=SECURE_COOKIE,
         samesite="lax",
         path="/auth"
     )
@@ -66,30 +63,21 @@ def set_auth_cookies(
     response.headers["Cache-Control"] = "no-store"
 
 
-##   Get Current User
-async def get_current_user(
-    request: Request,
-    db: Annotated[AsyncSession, Depends(get_db)]
-) -> User:
-
-    unauthorized = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Authentication required"
+def clear_auth_cookies(response: Response) -> None:
+    response.delete_cookie(
+        key="access_token",
+        path="/",
+        httponly=True,
+        secure=SECURE_COOKIE,
+        samesite="lax",
     )
 
-    token = request.cookies.get("access_token")
+    response.delete_cookie(
+        key="refresh_token",
+        path="/auth",
+        httponly=True,
+        secure=SECURE_COOKIE,
+        samesite="lax",
+    )
 
-    if not token:
-        raise unauthorized
-
-    user_id = decode_access_token(token)
-
-    if user_id is None:
-        raise unauthorized
-
-    user = await db.get(User, user_id)
-
-    if user is None:
-        raise unauthorized
-
-    return user
+    response.headers["Cache-Control"] = "no-store"
