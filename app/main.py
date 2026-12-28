@@ -9,11 +9,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.routers import auth
+from app.routers import auth, patients, users
 
 app = FastAPI(title="Slotify")
 
 app.include_router(auth.router)
+app.include_router(users.router)
+app.include_router(patients.router)
 
 @app.get("/health")
 async def health_check():
