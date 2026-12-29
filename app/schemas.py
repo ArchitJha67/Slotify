@@ -1,11 +1,15 @@
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
+from fastapi import UploadFile
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
 
 from app.models import Gender, PatientRelationship
 
 
+##   User Schemas
 class UserCreate(BaseModel):
     email: EmailStr
     password: SecretStr = Field(min_length=8)
@@ -27,6 +31,7 @@ class UserUpdate(BaseModel):
     )
 
 
+##   Patient related Schemas
 class PatientCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)  # Automatically removes leading and trailing whitespace. 
     #                                                       "   Archit Jha   "  →  "Archit Jha"
@@ -85,7 +90,125 @@ class PatientResponse(BaseModel):
     updated_at: datetime
 
 
+##    Doctor related Schemas
+class SpecializationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
 
+    id: UUID
+    name: str
+
+
+class DoctorCreate(BaseModel):
+    model_config = ConfigDict(
+        str_strip_whitespace=True,
+        extra="forbid",
+    )
+
+    full_name: str = Field(min_length=1, max_length=100)
+
+    gender: Gender
+
+    specialization_id: UUID
+
+    qualification: str = Field(min_length=1, max_length=255)
+
+    registration_number: str = Field(min_length=1, max_length=100)
+
+    practice_start_date: date
+
+    consultation_fee: Decimal = Field(
+        gt=0,
+        max_digits=10,
+        decimal_places=2,
+    )
+
+    bio: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("practice_start_date")
+    @classmethod
+    def validate_practice_start_date(cls, value: date) -> date:
+        if value > datetime.now(ZoneInfo("Asia/Kolkata")).date():
+            raise ValueError("Practice start date cannot be in the future")
+
+        return value
+
+class DoctorRegistration(DoctorCreate):
+    registration_certificate: UploadFile
+
+class DoctorResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    full_name: str
+    gender: Gender
+    specialization_id: UUID
+    qualification: str
+    registration_number: str
+    practice_start_date: date
+    consultation_fee: Decimal
+    bio: str | None
+    is_approved: bool
+    rejection_reason: str | None
+    created_at: datetime
+    updated_at: datetime
+
+class DoctorUpdate(BaseModel):
+    model_config = ConfigDict(
+        str_strip_whitespace=True,
+        extra="forbid",
+    )
+
+    full_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+    )
+
+    gender: Gender | None = None
+
+    specialization_id: UUID | None = None
+
+    qualification: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+    )
+
+    registration_number: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+    )
+
+    practice_start_date: date | None = None
+
+    consultation_fee: Decimal | None = Field(
+        default=None,
+        gt=0,
+        max_digits=10,
+        decimal_places=2,
+    )
+
+    bio: str | None = Field(
+        default=None,
+        max_length=1000,
+    )
+
+    registration_certificate: UploadFile | None = None
+
+    @field_validator("practice_start_date")
+    @classmethod
+    def validate_practice_start_date(cls, value: date | None):
+        if value is not None and value > datetime.now(
+            ZoneInfo("Asia/Kolkata")
+        ).date():
+            raise ValueError(
+                "Practice start date cannot be in the future"
+            )
+
+        return value
+
+##   Verification Schemas
 class EmailVerification(BaseModel):
     token: SecretStr
 

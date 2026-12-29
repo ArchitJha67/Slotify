@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic import Field, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -23,6 +25,12 @@ class Settings(BaseSettings):
     password_reset_expire_minutes: int = 15
 
     email_cooldown_seconds: int = 60
+
+    storage_dir: Path = Path("storage")
+    max_certificate_size: int = Field(
+        default=5 * 1024 * 1024,
+        gt=0,
+    )
 
 
 settings = Settings()
