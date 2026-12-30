@@ -1,16 +1,25 @@
 import logging
+from math import ceil
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Form, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, status
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from app.database import get_db
 from app.dependencies import get_current_user, verify_origin
 from app.models import Doctor, Specialization, User
-from app.schemas import DoctorRegistration, DoctorResponse, DoctorUpdate
+from app.schemas import (
+    DoctorPublic,
+    DoctorRegistration,
+    DoctorResponse,
+    DoctorUpdate,
+    PaginatedDoctorResponse,
+)
 from app.storage import delete_certificate, save_certificate
 
 logger = logging.getLogger(__name__)
@@ -164,21 +173,13 @@ async def update_doctor_profile(
             detail="Doctor profile not found",
         )
 
-    # Certificate replacement will be handled separately
-    if data.registration_certificate is not None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Certificate replacement is not available yet",
-        )
-
-    # Extract submitted fields
     update_data = data.model_dump(
-        exclude_unset=True,
-        exclude_none=True,
-        exclude={"registration_certificate"},
+    exclude_unset=True,
+    exclude_none=True,
+    exclude={"registration_certificate"},
     )
 
-    if not update_data:
+    if not update_data and data.registration_certificate is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No fields provided for update",
@@ -197,28 +198,46 @@ async def update_doctor_profile(
                 detail="Specialization not found",
             )
 
-    # Update changed fields
     requires_reapproval = False
 
+    # Update changed fields
     for field, value in update_data.items():
-        if getattr(doctor, field) != value:   # doctor.field
+        if getattr(doctor, field) != value:
             setattr(doctor, field, value)
 
             if field != "bio":
                 requires_reapproval = True
 
-    # Reset approval if required
+    # Handle certificate replacement
+    old_certificate = doctor.registration_certificate
+    new_certificate = None
+
+    if data.registration_certificate is not None:
+        new_certificate = await save_certificate(
+            data.registration_certificate
+        )
+
+        doctor.registration_certificate = new_certificate
+        requires_reapproval = True
+
+    # Reset approval
     if requires_reapproval:
         doctor.is_approved = False
         doctor.rejection_reason = None
 
     try:
-        await db.commit()
+        await db.flush()
 
-    except IntegrityError as exc:
+    except SQLAlchemyError as exc:
         await db.rollback()
 
-        if getattr(exc.orig, "sqlstate", None) == "23505":
+        if new_certificate is not None:
+            await delete_certificate(new_certificate)
+
+        if (
+            isinstance(exc, IntegrityError)
+            and getattr(exc.orig, "sqlstate", None) == "23505"
+        ):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Registration number already exists",
@@ -226,6 +245,98 @@ async def update_doctor_profile(
 
         raise
 
+    await db.commit()
+
+    # Delete previous certificate after successful commit
+    if new_certificate is not None:
+        try:
+            await delete_certificate(old_certificate)
+        except (OSError, ValueError):
+            logger.exception("Failed to delete previous certificate")
+
     await db.refresh(doctor)
 
     return doctor
+
+
+##   Paginated Doctor Response 
+@router.get(
+    "",
+    response_model=PaginatedDoctorResponse,
+)
+async def get_doctors(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    limit: Annotated[int, Query(ge=1, le=100)] = 10,
+    specialization_id: UUID | None = None,
+):
+    offset = (page - 1) * limit
+
+    # Build filters
+    filters = [Doctor.is_approved.is_(True)]
+
+    if specialization_id is not None:
+        filters.append(
+            Doctor.specialization_id == specialization_id
+        )
+
+    # Count matching doctors
+    count_statement = select(func.count(Doctor.id)).where(
+        *filters
+    )
+
+    total = await db.scalar(count_statement)
+
+    if total is None:
+        total = 0
+
+    # Retrieve matching doctors
+    statement = (
+        select(Doctor)
+        .options(joinedload(Doctor.specialization))
+        .where(*filters)
+        .order_by(Doctor.full_name, Doctor.id)
+        .offset(offset)
+        .limit(limit)
+    )
+
+    result = await db.scalars(statement)
+    doctors = result.all()
+
+    return {
+        "total": total,
+        "page": page,
+        "limit": limit,
+        "total_pages": ceil(total / limit),
+        "items": doctors,
+    }
+
+
+##   Get Individual Doctor
+@router.get(
+    "/{doctor_id}",
+    response_model=DoctorPublic
+)
+async def get_doctor(
+    doctor_id: UUID,
+    db: Annotated[AsyncSession, Depends(get_db)]
+):
+    statement = (
+        select(Doctor)
+        .options(joinedload(Doctor.specialization))
+        .where(
+            Doctor.id == doctor_id,
+            Doctor.is_approved == True,
+        )
+    )
+    doctor = await db.scalar(statement)
+
+    if doctor is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Doctor not found",
+        )
+
+    return doctor
+
+# We generally define fixed path before dynamic path as fastapi can try to covert me into uuid which can cause error

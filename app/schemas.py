@@ -4,7 +4,15 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import UploadFile
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    SecretStr,
+    computed_field,
+    field_validator,
+)
 
 from app.models import Gender, PatientRelationship
 
@@ -97,31 +105,57 @@ class SpecializationResponse(BaseModel):
     id: UUID
     name: str
 
+class DoctorPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    full_name: str
+    gender: Gender
+    specialization: SpecializationResponse
+    qualification: str
+    consultation_fee: Decimal
+    bio: str | None
+    practice_start_date: date = Field(exclude=True) # Pydantic recieves this field for internal calculation but exclude it fromt he response
+
+    @computed_field   # instructs Pydantic to include that calculated value in its serialized output.
+    @property   # allows us to access a calculated value like an ordinary attribute.
+    def experience_years(self) -> int:
+        today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+        years = today.year - self.practice_start_date.year
+
+        if (today.month, today.day) < (
+            self.practice_start_date.month,
+            self.practice_start_date.day,
+        ):
+            years -= 1
+
+        return years
+
+class PaginatedDoctorResponse(BaseModel):
+    total: int
+    page: int
+    limit: int
+    total_pages: int
+    items: list[DoctorPublic]
+
 
 class DoctorCreate(BaseModel):
     model_config = ConfigDict(
         str_strip_whitespace=True,
         extra="forbid",
     )
-
     full_name: str = Field(min_length=1, max_length=100)
-
     gender: Gender
-
     specialization_id: UUID
-
     qualification: str = Field(min_length=1, max_length=255)
-
     registration_number: str = Field(min_length=1, max_length=100)
-
     practice_start_date: date
-
     consultation_fee: Decimal = Field(
         gt=0,
         max_digits=10,
         decimal_places=2,
     )
-
     bio: str | None = Field(default=None, max_length=1000)
 
     @field_validator("practice_start_date")
